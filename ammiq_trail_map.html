@@ -1,0 +1,783 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#1B4332">
+<title>Wild Ammiq — Trail Map</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/qrcode@1.5.3/build/qrcode.min.js"></script>
+<style>
+*{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;overflow:hidden;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif}
+:root{
+  --forest:#1B4332;--wetland:#2D6A4F;--water:#1E6091;
+  --amber:#D97706;--cream:#F5F0E8;--danger:#DC2626;
+  --text:#1A1A1A;--header-h:60px;--bottom-h:56px;
+}
+
+/* ===== LAYOUT ===== */
+#app{display:flex;flex-direction:column;height:100%;height:100dvh}
+#map-wrap{flex:1;position:relative;overflow:hidden}
+#leaflet-map{width:100%;height:100%}
+
+/* ===== HEADER ===== */
+#header{
+  background:linear-gradient(135deg,var(--forest) 0%,var(--wetland) 100%);
+  color:white;
+  display:flex;align-items:center;gap:10px;
+  padding:0 12px;
+  height:var(--header-h);
+  flex-shrink:0;
+  border-bottom:2px solid #4A9167;
+  box-shadow:0 2px 8px rgba(0,0,0,0.35);
+  position:relative;z-index:1000;
+}
+#header img{height:40px;width:40px;border-radius:50%;border:2px solid rgba(255,255,255,0.5);background:white;padding:2px;flex-shrink:0}
+.hdr-text{flex:1;min-width:0}
+.hdr-text h1{font-size:15px;font-weight:700;letter-spacing:0.3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hdr-text p{font-size:11px;opacity:0.75;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#weather-pill{
+  background:rgba(255,255,255,0.18);border:1px solid rgba(255,255,255,0.35);
+  border-radius:20px;padding:5px 10px;font-size:13px;font-weight:600;
+  white-space:nowrap;cursor:pointer;flex-shrink:0;
+  min-height:36px;display:flex;align-items:center;
+  -webkit-touch-callout:none;user-select:none;
+}
+#weather-pill:active{background:rgba(255,255,255,0.3)}
+
+/* ===== BOTTOM NAV ===== */
+#bottom-nav{
+  height:var(--bottom-h);
+  background:var(--forest);
+  display:flex;align-items:stretch;
+  border-top:1px solid rgba(255,255,255,0.15);
+  flex-shrink:0;
+  /* Safe area for iPhone notch */
+  padding-bottom:env(safe-area-inset-bottom);
+}
+.nav-btn{
+  flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;
+  color:rgba(255,255,255,0.65);font-size:10px;font-weight:600;gap:3px;
+  cursor:pointer;border:none;background:none;letter-spacing:0.3px;
+  -webkit-touch-callout:none;user-select:none;transition:color 0.15s;
+  min-width:0;padding:4px 2px;
+}
+.nav-btn .nav-icon{font-size:22px;line-height:1}
+.nav-btn:active,.nav-btn.active{color:white}
+.nav-btn.sos{color:#FCA5A5}
+.nav-btn.sos:active{color:#FEE2E2}
+
+/* ===== MAP CONTROLS (floating) ===== */
+.map-ctrl{
+  position:absolute;z-index:800;
+  background:white;border:none;border-radius:10px;
+  box-shadow:0 2px 10px rgba(0,0,0,0.22);
+  display:flex;align-items:center;justify-content:center;
+  cursor:pointer;-webkit-touch-callout:none;user-select:none;
+  transition:transform 0.1s;
+}
+.map-ctrl:active{transform:scale(0.93)}
+#btn-locate{
+  right:12px;bottom:calc(var(--bottom-h) + env(safe-area-inset-bottom) + 70px);
+  width:48px;height:48px;font-size:22px;
+}
+#btn-locate.tracking{background:#059669;color:white}
+#btn-zoom-in{right:12px;bottom:calc(var(--bottom-h) + env(safe-area-inset-bottom) + 128px);width:44px;height:44px;font-size:22px;font-weight:700;color:#1B4332}
+#btn-zoom-out{right:12px;bottom:calc(var(--bottom-h) + env(safe-area-inset-bottom) + 178px);width:44px;height:44px;font-size:22px;font-weight:700;color:#1B4332}
+#btn-reset{right:12px;bottom:calc(var(--bottom-h) + env(safe-area-inset-bottom) + 12px);width:48px;height:48px;font-size:22px}
+
+/* ===== STATUS BAR ===== */
+#status-bar{
+  position:absolute;bottom:0;left:0;right:0;z-index:700;
+  background:rgba(27,67,50,0.88);color:white;
+  padding:5px 12px;font-size:11px;
+  display:flex;align-items:center;gap:8px;
+  pointer-events:none;
+}
+.gps-dot{width:7px;height:7px;border-radius:50%;background:#6B7280;flex-shrink:0}
+.gps-dot.ok{background:#34D399;animation:blink 1.5s infinite}
+.gps-dot.searching{background:#FBBF24;animation:blink 0.6s infinite}
+@keyframes blink{0%,100%{opacity:1}50%{opacity:0.2}}
+#gps-txt{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#coord-txt{font-size:10px;opacity:0.7;flex-shrink:0}
+
+/* ===== SHEETS (bottom drawers) ===== */
+.sheet-overlay{
+  position:fixed;inset:0;z-index:1500;
+  background:rgba(0,0,0,0);pointer-events:none;
+  transition:background 0.25s;
+}
+.sheet-overlay.open{background:rgba(0,0,0,0.45);pointer-events:all}
+.sheet{
+  position:absolute;bottom:0;left:0;right:0;
+  background:white;border-radius:20px 20px 0 0;
+  max-height:88vh;max-height:88dvh;
+  display:flex;flex-direction:column;
+  transform:translateY(100%);
+  transition:transform 0.3s cubic-bezier(0.32,0.72,0,1);
+  padding-bottom:env(safe-area-inset-bottom);
+}
+.sheet-overlay.open .sheet{transform:translateY(0)}
+.sheet-handle{
+  width:36px;height:4px;background:#D1D5DB;border-radius:2px;
+  margin:10px auto 0;flex-shrink:0;
+}
+.sheet-header{
+  padding:12px 16px 10px;border-bottom:1px solid #F3F4F6;
+  display:flex;align-items:center;gap:10px;flex-shrink:0;
+}
+.sheet-title{font-size:16px;font-weight:700;color:#111;flex:1}
+.sheet-close{
+  width:32px;height:32px;border-radius:50%;background:#F3F4F6;
+  border:none;font-size:16px;cursor:pointer;
+  display:flex;align-items:center;justify-content:center;flex-shrink:0;
+}
+.sheet-body{overflow-y:auto;-webkit-overflow-scrolling:touch;flex:1;padding:0 16px 16px}
+
+/* ===== TRAIL SHEET ===== */
+.section-label{
+  font-size:11px;font-weight:700;color:#6B7280;
+  text-transform:uppercase;letter-spacing:0.8px;
+  padding:14px 0 6px;
+}
+.trail-row{
+  display:flex;align-items:center;gap:10px;
+  padding:10px 12px;border-radius:10px;
+  margin-bottom:4px;cursor:pointer;
+  transition:background 0.15s;
+  -webkit-touch-callout:none;user-select:none;
+}
+.trail-row:active{background:#F3F4F6}
+.trail-swatch{width:14px;height:14px;border-radius:3px;flex-shrink:0}
+.trail-name{font-size:14px;font-weight:500;color:#1A1A1A;flex:1}
+.trail-badge{
+  font-size:10px;font-weight:700;padding:3px 7px;border-radius:12px;flex-shrink:0;
+}
+.badge-bike{background:#DBEAFE;color:#1E40AF}
+.badge-hike{background:#D1FAE5;color:#065F46}
+
+.poi-row{
+  display:flex;align-items:center;gap:10px;
+  padding:9px 12px;border-radius:10px;
+  margin-bottom:2px;
+}
+.poi-icon{font-size:20px;flex-shrink:0}
+.poi-name{font-size:14px;font-weight:500;color:#1A1A1A}
+.poi-desc{font-size:12px;color:#6B7280;margin-top:1px}
+
+/* ===== TRAIL DETAIL SHEET ===== */
+.detail-icon{font-size:40px;text-align:center;padding:8px 0}
+.stat-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:12px 0}
+.stat-card{background:#F8FAFC;border-radius:10px;padding:10px;text-align:center}
+.stat-val{font-size:18px;font-weight:700;color:#1B4332}
+.stat-lbl{font-size:11px;color:#9CA3AF;margin-top:2px}
+.diff-bar{
+  background:#FFF7ED;border:1px solid #FED7AA;
+  border-radius:8px;padding:8px 12px;margin-bottom:10px;
+  font-size:13px;font-weight:600;color:#C2410C;
+}
+.trail-notes{font-size:14px;color:#555;line-height:1.6}
+.emergency-tip{
+  margin-top:14px;padding:10px 12px;background:#FEF2F2;border-radius:10px;
+  border-left:3px solid var(--danger);font-size:12px;color:#7F1D1D;line-height:1.5;
+}
+
+/* ===== EMERGENCY SHEET ===== */
+.emg-contact{
+  background:#FEF2F2;border:1px solid #FCA5A5;border-radius:12px;
+  padding:12px;margin-bottom:10px;
+  display:flex;align-items:center;gap:12px;
+}
+.emg-info{flex:1;min-width:0}
+.emg-label{font-size:12px;color:#6B7280}
+.emg-phone{font-size:20px;font-weight:700;color:var(--danger)}
+.emg-call{
+  background:var(--danger);color:white;border:none;
+  padding:10px 16px;border-radius:10px;font-weight:700;font-size:14px;
+  text-decoration:none;display:block;white-space:nowrap;
+  min-height:44px;display:flex;align-items:center;
+}
+.share-btn{
+  width:100%;background:var(--forest);color:white;
+  border:none;padding:14px;border-radius:12px;
+  font-size:15px;font-weight:600;cursor:pointer;
+  margin-top:10px;min-height:48px;
+  display:flex;align-items:center;justify-content:center;gap:8px;
+}
+.share-btn:active{background:var(--wetland)}
+#share-status{font-size:12px;text-align:center;margin-top:8px;color:#059669;min-height:18px}
+
+/* ===== WEATHER SHEET ===== */
+.weather-banner{
+  border-radius:10px;padding:10px 14px;margin-bottom:14px;
+  display:flex;align-items:center;gap:10px;
+}
+.current-weather{display:flex;align-items:center;gap:14px;margin-bottom:14px}
+.wx-icon{font-size:52px;line-height:1}
+.wx-temp{font-size:38px;font-weight:700;color:#1B4332;line-height:1}
+.wx-desc{font-size:14px;color:#555;margin-top:2px}
+.wx-feels{font-size:12px;color:#9CA3AF}
+.wx-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:14px}
+.wx-card{background:#F8FAFC;border-radius:10px;padding:10px;text-align:center}
+.wx-card-icon{font-size:20px}
+.wx-card-val{font-size:14px;font-weight:700;margin-top:2px}
+.wx-card-lbl{font-size:11px;color:#9CA3AF}
+.sun-row{display:flex;gap:8px;margin-bottom:14px}
+.sun-card{flex:1;border-radius:10px;padding:10px;text-align:center}
+.sun-card-icon{font-size:18px}
+.sun-card-val{font-size:13px;font-weight:600;margin-top:2px}
+.sun-card-lbl{font-size:11px;color:#9CA3AF}
+.forecast-label{font-size:11px;font-weight:700;color:#6B7280;text-transform:uppercase;letter-spacing:0.8px;margin-bottom:8px}
+.forecast-row{display:flex;gap:6px}
+.fc-day{flex:1;text-align:center;background:#F8FAFC;border-radius:10px;padding:8px 4px}
+.fc-name{font-size:10px;font-weight:600;color:#6B7280}
+.fc-icon{font-size:18px;margin:4px 0}
+.fc-max{font-size:12px;font-weight:700;color:#1A1A1A}
+.fc-min{font-size:11px;color:#9CA3AF}
+.fc-rain{font-size:9px;color:#3B82F6;margin-top:2px}
+
+/* ===== QR SHEET ===== */
+.qr-wrap{text-align:center;padding:16px 0}
+#qr-canvas{border-radius:12px;max-width:180px;max-height:180px}
+.qr-url{font-size:12px;color:#6B7280;word-break:break-all;margin:10px 0}
+.copy-btn{
+  background:var(--forest);color:white;border:none;
+  padding:12px 24px;border-radius:10px;font-size:14px;font-weight:600;cursor:pointer;
+  min-height:44px;margin-top:4px;
+}
+.copy-btn:active{background:var(--wetland)}
+
+/* ===== POPUP OVERRIDES ===== */
+.leaflet-popup-content-wrapper{border-radius:12px;box-shadow:0 4px 16px rgba(0,0,0,0.18)}
+.leaflet-popup-content{margin:10px 14px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
+.pop-title{font-size:14px;font-weight:700;color:#1B4332;margin-bottom:4px}
+.pop-desc{font-size:13px;color:#555;line-height:1.4}
+.pop-coord{font-size:11px;color:#9CA3AF;margin-top:6px}
+
+/* ===== LOADER ===== */
+#loader{
+  position:fixed;inset:0;z-index:9999;background:var(--forest);
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;color:white;
+}
+#loader img{width:72px;height:72px;border-radius:50%;border:3px solid rgba(255,255,255,0.4);background:white;padding:4px}
+#loader p{font-size:14px;opacity:0.8}
+.spin{width:32px;height:32px;border:3px solid rgba(255,255,255,0.3);border-top-color:white;border-radius:50%;animation:spin 0.8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+</style>
+</head>
+<body>
+
+<div id="loader">
+  <img src="data:image/png;base64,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" alt="Wild Ammiq">
+  <div class="spin"></div>
+  <p>Loading Ammiq Trail Map…</p>
+</div>
+
+<div id="app">
+  <!-- HEADER -->
+  <div id="header">
+    <img src="data:image/png;base64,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" alt="Wild Ammiq Logo">
+    <div class="hdr-text">
+      <h1>Wild Ammiq</h1>
+      <p>Ammiq Wetland • Bekaa Valley, Lebanon</p>
+    </div>
+    <div id="weather-pill" onclick="openSheet('weather')">🌤️ --°C</div>
+  </div>
+
+  <!-- MAP -->
+  <div id="map-wrap">
+    <div id="leaflet-map"></div>
+
+    <!-- Floating controls -->
+    <button class="map-ctrl" id="btn-locate" onclick="toggleTracking()" title="My Location">📍</button>
+    <button class="map-ctrl" id="btn-reset" onclick="resetView()" title="Reset view">🧭</button>
+    <button class="map-ctrl" id="btn-zoom-in" onclick="map.zoomIn()" title="Zoom in">+</button>
+    <button class="map-ctrl" id="btn-zoom-out" onclick="map.zoomOut()" title="Zoom out">−</button>
+
+    <!-- Status bar -->
+    <div id="status-bar">
+      <div class="gps-dot" id="gps-dot"></div>
+      <span id="gps-txt">Tap 📍 to track your location</span>
+      <span id="coord-txt"></span>
+    </div>
+  </div>
+
+  <!-- BOTTOM NAV -->
+  <div id="bottom-nav">
+    <button class="nav-btn" onclick="openSheet('trails')">
+      <span class="nav-icon">🗺️</span>Trails
+    </button>
+    <button class="nav-btn" onclick="openSheet('weather')">
+      <span class="nav-icon">🌤️</span>Weather
+    </button>
+    <button class="nav-btn sos" onclick="openSheet('emergency')">
+      <span class="nav-icon">🆘</span>SOS
+    </button>
+    <button class="nav-btn" onclick="openSheet('qr')">
+      <span class="nav-icon">📱</span>Share
+    </button>
+  </div>
+</div>
+
+<!-- ===== SHEETS ===== -->
+
+<!-- TRAILS SHEET -->
+<div class="sheet-overlay" id="sheet-trails" onclick="closeSheetOnBg(event,'sheet-trails')">
+  <div class="sheet">
+    <div class="sheet-handle"></div>
+    <div class="sheet-header">
+      <span class="sheet-title">🌿 Trails & Points of Interest</span>
+      <button class="sheet-close" onclick="closeSheet('sheet-trails')">✕</button>
+    </div>
+    <div class="sheet-body">
+      <div class="section-label">🚴 Biking Trails</div>
+      <div id="biking-list"></div>
+      <div class="section-label">🥾 Hiking Trails</div>
+      <div id="hiking-list"></div>
+      <div class="section-label">📍 Points of Interest</div>
+      <div id="poi-list"></div>
+      <div class="section-label">ℹ️ About Ammiq Wetland</div>
+      <p style="font-size:14px;color:#555;line-height:1.6;padding-bottom:8px">
+        The Ammiq Wetland is Lebanon's largest remaining freshwater wetland and a globally important bird area. Over 270 bird species have been recorded here. The wetland is managed by the Wild Ammiq — Skaff Estate and is open to visitors year-round.
+      </p>
+    </div>
+  </div>
+</div>
+
+<!-- TRAIL DETAIL SHEET -->
+<div class="sheet-overlay" id="sheet-trail-detail" onclick="closeSheetOnBg(event,'sheet-trail-detail')">
+  <div class="sheet">
+    <div class="sheet-handle"></div>
+    <div class="sheet-header">
+      <span class="sheet-title" id="detail-title">Trail Details</span>
+      <button class="sheet-close" onclick="closeSheet('sheet-trail-detail')">✕</button>
+    </div>
+    <div class="sheet-body">
+      <div id="detail-content"></div>
+    </div>
+  </div>
+</div>
+
+<!-- EMERGENCY SHEET -->
+<div class="sheet-overlay" id="sheet-emergency" onclick="closeSheetOnBg(event,'sheet-emergency')">
+  <div class="sheet">
+    <div class="sheet-handle"></div>
+    <div class="sheet-header">
+      <span class="sheet-title" style="color:var(--danger)">🆘 Emergency Contact</span>
+      <button class="sheet-close" onclick="closeSheet('sheet-emergency')">✕</button>
+    </div>
+    <div class="sheet-body">
+      <p style="font-size:14px;color:#555;margin-bottom:14px;line-height:1.5">Stay calm. Share your GPS location and call for help immediately.</p>
+
+      <div class="emg-contact">
+        <div class="emg-info">
+          <div class="emg-label">Wild Ammiq Rangers</div>
+          <div class="emg-phone">+961 71 123 456</div>
+        </div>
+        <a class="emg-call" href="tel:+96171123456">Call</a>
+      </div>
+      <div class="emg-contact">
+        <div class="emg-info">
+          <div class="emg-label">Lebanese Red Cross</div>
+          <div class="emg-phone">140</div>
+        </div>
+        <a class="emg-call" href="tel:140">Call</a>
+      </div>
+      <div class="emg-contact">
+        <div class="emg-info">
+          <div class="emg-label">Civil Defense</div>
+          <div class="emg-phone">125</div>
+        </div>
+        <a class="emg-call" href="tel:125">Call</a>
+      </div>
+
+      <button class="share-btn" onclick="shareLocation()">
+        📡 Share My GPS Location via WhatsApp
+      </button>
+      <div id="share-status"></div>
+
+      <div style="margin-top:16px;padding:12px;background:#F0FDF4;border-radius:10px;font-size:13px;color:#166534;line-height:1.5">
+        <strong>Safety tips:</strong><br>
+        • Always tell someone your trail plan<br>
+        • Carry water (1L per hour of hiking)<br>
+        • Stay on marked trails<br>
+        • Check weather before departing
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- WEATHER SHEET -->
+<div class="sheet-overlay" id="sheet-weather" onclick="closeSheetOnBg(event,'sheet-weather')">
+  <div class="sheet">
+    <div class="sheet-handle"></div>
+    <div class="sheet-header">
+      <span class="sheet-title">🌤️ Ammiq Weather</span>
+      <button class="sheet-close" onclick="closeSheet('sheet-weather')">✕</button>
+    </div>
+    <div class="sheet-body">
+      <div id="weather-content">
+        <div style="text-align:center;padding:32px;color:#9CA3AF">
+          <div style="font-size:36px;margin-bottom:10px">⏳</div>
+          <div style="font-size:14px">Loading weather…</div>
+        </div>
+      </div>
+      <p style="font-size:11px;color:#D1D5DB;text-align:center;padding-top:8px">Open-Meteo • Updated hourly • 33.715°N 35.785°E</p>
+    </div>
+  </div>
+</div>
+
+<!-- QR SHEET -->
+<div class="sheet-overlay" id="sheet-qr" onclick="closeSheetOnBg(event,'sheet-qr')">
+  <div class="sheet">
+    <div class="sheet-handle"></div>
+    <div class="sheet-header">
+      <span class="sheet-title">📱 Share This Map</span>
+      <button class="sheet-close" onclick="closeSheet('sheet-qr')">✕</button>
+    </div>
+    <div class="sheet-body">
+      <p style="font-size:14px;color:#555;line-height:1.5;margin-bottom:12px">Scan the QR code to open this map on any device. Print it on your entrance signs!</p>
+      <div class="qr-wrap">
+        <canvas id="qr-canvas"></canvas>
+        <div class="qr-url" id="qr-url">Loading…</div>
+        <button class="copy-btn" onclick="copyLink()">📋 Copy Map Link</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const DATA = {"trails": [{"name": "Biking Poplar Way", "coords": [[33.73321, 35.78458], [33.73302, 35.78498], [33.7328, 35.78511], [33.73274, 35.78524], [33.73283, 35.78547], [33.7329, 35.78576], [33.73295, 35.78613], [33.73278, 35.78669], [33.73274, 35.78696], [33.7328, 35.78715], [33.73342, 35.78759], [33.7336, 35.78776], [33.73392, 35.78817], [33.73447, 35.78888], [33.73489, 35.78926], [33.73535, 35.78962], [33.73574, 35.78995], [33.73613, 35.79035], [33.73652, 35.79075], [33.73698, 35.79124], [33.7374, 35.79178], [33.73771, 35.79221], [33.73459, 35.80246], [33.73335, 35.80215], [33.73283, 35.80356], [33.73299, 35.80406], [33.73286, 35.80432], [33.73268, 35.80462], [33.73247, 35.80484], [33.73232, 35.80528], [33.73099, 35.80983], [33.73078, 35.81011], [33.73034, 35.80985], [33.73012, 35.80961], [33.72959, 35.80937], [33.72572, 35.80706], [33.72549, 35.80716], [33.72493, 35.80687], [33.72467, 35.80682], [33.72345, 35.806], [33.72125, 35.80454]], "color": "#4A90D9", "type": "biking"}, {"name": "Hiking Trail", "coords": [[33.73318, 35.78459], [33.73297, 35.78503], [33.73279, 35.78511], [33.73239, 35.78488], [33.73086, 35.78353], [33.72996, 35.78544], [33.72763, 35.79054], [33.72906, 35.79202], [33.72895, 35.79281], [33.72899, 35.7938], [33.72947, 35.79513], [33.72943, 35.7954], [33.72852, 35.79754], [33.72855, 35.79777], [33.7287, 35.79796], [33.72913, 35.79838], [33.73285, 35.80183], [33.73423, 35.79744], [33.73388, 35.79723], [33.73374, 35.79555], [33.73382, 35.79524], [33.7338, 35.79503], [33.73374, 35.7947], [33.73374, 35.79402], [33.73377, 35.79335], [33.73363, 35.793], [33.73347, 35.79259], [33.73338, 35.79235], [33.73321, 35.79084], [33.73279, 35.78719], [33.73276, 35.787], [33.73275, 35.7868], [33.73294, 35.78613], [33.73292, 35.78576], [33.73276, 35.78526], [33.73278, 35.78514], [33.73315, 35.78456]], "color": "#27AE60", "type": "hiking"}, {"name": "Buffalo Trail", "coords": [[33.73319, 35.78451], [33.73302, 35.78497], [33.73286, 35.78508], [33.73278, 35.7851], [33.73276, 35.78527], [33.73289, 35.78561], [33.73291, 35.78581], [33.73296, 35.78599], [33.73292, 35.78624], [33.73282, 35.7866], [33.73273, 35.78692], [33.73278, 35.78712], [33.733, 35.78726], [33.73323, 35.78739], [33.73342, 35.78756], [33.7337, 35.7879], [33.73423, 35.78858], [33.73475, 35.78918], [33.73519, 35.78947], [33.73557, 35.7898], [33.73624, 35.79044], [33.73685, 35.79112], [33.73755, 35.79197], [33.73771, 35.79221], [33.73599, 35.79796], [33.73459, 35.80245]], "color": "#8E44AD", "type": "hiking"}, {"name": "Biking Trail Fraxinus Way", "coords": [[33.73317, 35.78465], [33.73299, 35.78501], [33.73284, 35.78509], [33.73259, 35.78502], [33.73212, 35.78468], [33.73139, 35.78397], [33.73089, 35.78353], [33.7307, 35.7838], [33.73024, 35.78484], [33.72933, 35.78677], [33.72769, 35.79042], [33.72626, 35.79343], [33.72555, 35.79501], [33.72125, 35.80451]], "color": "#E67E22", "type": "biking"}, {"name": "Spiro Trail", "coords": [[33.70773, 35.76883], [33.70409, 35.77711], [33.70176, 35.78236], [33.69638, 35.79438]], "color": "#27AE60", "type": "hiking"}, {"name": "Litani Trail", "coords": [[33.69634, 35.79437], [33.69556, 35.79617], [33.6955, 35.79825], [33.69673, 35.79924], [33.69585, 35.80259], [33.69522, 35.80495], [33.69502, 35.80652], [33.69495, 35.80777], [33.69496, 35.80902], [33.69549, 35.80931], [33.69571, 35.80942], [33.69576, 35.80951], [33.69562, 35.8099], [33.69553, 35.81019], [33.69608, 35.8107], [33.69649, 35.81095], [33.69666, 35.81115], [33.69685, 35.81124], [33.69727, 35.81159], [33.6986, 35.81258], [33.6983, 35.81457], [33.70037, 35.81604], [33.70012, 35.81989]], "color": "#E74C3C", "type": "hiking"}, {"name": "Haouch Ammiq Trail", "coords": [[33.70011, 35.81994], [33.7114, 35.79531], [33.71636, 35.78438], [33.71513, 35.78354]], "color": "#F1C40F", "type": "hiking"}, {"name": "The Open Field Trail", "coords": [[33.7151, 35.78354], [33.71427, 35.78298], [33.71393, 35.78239], [33.71383, 35.78195], [33.71403, 35.78135], [33.71395, 35.78122], [33.71332, 35.78078], [33.71209, 35.77996], [33.70838, 35.77753], [33.70691, 35.77656], [33.70585, 35.77584], [33.70549, 35.7756], [33.70514, 35.77539], [33.70492, 35.77523], [33.70524, 35.77452], [33.706, 35.77282], [33.70687, 35.77092], [33.70781, 35.76883]], "color": "#FF8C00", "type": "hiking"}, {"name": "Vineyards Trail", "coords": [[33.70987, 35.76445], [33.70962, 35.76498], [33.70943, 35.76543], [33.70926, 35.76579], [33.70917, 35.766], [33.70901, 35.76631], [33.70892, 35.76655], [33.70884, 35.76677], [33.70878, 35.7669], [33.70853, 35.76728], [33.70829, 35.76766], [33.70798, 35.7681], [33.70797, 35.76849]], "color": "#C39BD3", "type": "hiking"}, {"name": "Deir Tahnish Trail", "coords": [[33.70076, 35.75763], [33.70128, 35.75798], [33.70116, 35.75813], [33.70089, 35.75823], [33.70052, 35.7584], [33.69998, 35.75838], [33.69946, 35.75825], [33.69923, 35.75824], [33.69883, 35.75832], [33.69849, 35.75843], [33.6983, 35.75853], [33.69813, 35.75869], [33.71297, 35.76217]], "color": "#5DADE2", "type": "hiking"}, {"name": "Mountain Trail", "coords": [[33.71273, 35.76081], [33.71292, 35.76094], [33.71304, 35.76103], [33.7132, 35.76109], [33.71332, 35.76112], [33.71342, 35.76128], [33.71361, 35.76143], [33.71373, 35.7616], [33.71377, 35.76169], [33.7139, 35.76201], [33.73325, 35.78417]], "color": "#9B59B6", "type": "hiking"}, {"name": "Haouch Ammiq Trail North", "coords": [[33.71514, 35.7836], [33.71639, 35.78434], [33.71611, 35.78502], [33.71585, 35.7856], [33.71479, 35.78792], [33.71594, 35.78871], [33.71706, 35.78944], [33.71787, 35.78999], [33.71872, 35.79054], [33.72036, 35.79165], [33.72136, 35.7923], [33.72229, 35.7929], [33.72304, 35.79341], [33.72379, 35.79392], [33.72535, 35.79496], [33.72579, 35.79514], [33.7264, 35.79568], [33.7272, 35.79639], [33.72842, 35.7975], [33.72872, 35.79794], [33.73287, 35.80179], [33.73424, 35.79746], [33.73391, 35.79725], [33.73374, 35.79564], [33.73379, 35.7953], [33.73378, 35.79505], [33.73371, 35.79464], [33.73377, 35.79334], [33.73336, 35.79235], [33.73277, 35.78715], [33.73297, 35.78607], [33.73288, 35.78567], [33.73278, 35.78525], [33.73306, 35.78495], [33.73316, 35.78464]], "color": "#1ABC9C", "type": "hiking"}], "points": [{"name": "Wetland Main Entrance", "lat": 33.73327, "lng": 35.78422, "type": "entrance", "icon": "\ud83d\udeaa", "desc": "Main entrance to Ammiq Wetland Reserve"}, {"name": "Tawlet Ammiq Restaurant", "lat": 33.71269, "lng": 35.76093, "type": "restaurant", "icon": "\ud83c\udf7d\ufe0f", "desc": "Traditional Lebanese cuisine"}, {"name": "Deir Sayde Church", "lat": 33.70076, "lng": 35.75763, "type": "landmark", "icon": "\u26ea", "desc": "Historic Deir Sayde Church"}, {"name": "Spiro Room", "lat": 33.7079, "lng": 35.76883, "type": "poi", "icon": "\ud83c\udfdb\ufe0f", "desc": "Visitor information center"}, {"name": "Tal Al Modiq", "lat": 33.72898, "lng": 35.78001, "type": "landmark", "icon": "\ud83c\udfd4\ufe0f", "desc": "Historic Crusader castle site"}, {"name": "Litani River", "lat": 33.69972, "lng": 35.82031, "type": "nature", "icon": "\ud83c\udf0a", "desc": "Lebanon's longest river"}, {"name": "Wine Grapes", "lat": 33.70899, "lng": 35.76628, "type": "nature", "icon": "\ud83c\udf47", "desc": "Traditional wine grape vineyards"}, {"name": "Apple Trees", "lat": 33.70279, "lng": 35.76009, "type": "nature", "icon": "\ud83c\udf4e", "desc": "Apple orchards"}, {"name": "Pine Trees", "lat": 33.69941, "lng": 35.75869, "type": "nature", "icon": "\ud83c\udf32", "desc": "Pine forest area"}, {"name": "Bird Watching", "lat": 33.72878, "lng": 35.79119, "type": "nature", "icon": "\ud83e\udd85", "desc": "Over 270 bird species recorded"}]};
+
+const TRAIL_INFO = {
+  "Biking Poplar Way":{dist:"~4.2 km",diff:"Easy",time:"30–45 min",notes:"Flat terrain through poplar fields along the wetland edge."},
+  "Hiking Trail":{dist:"~2.8 km",diff:"Moderate",time:"1–1.5 hr",notes:"Wetland circuit with excellent bird watching opportunities."},
+  "Buffalo Trail":{dist:"~3.1 km",diff:"Moderate",time:"1–1.5 hr",notes:"Follow the traditional buffalo herd routes through the reserve."},
+  "Biking Trail Fraxinus Way":{dist:"~3.8 km",diff:"Easy",time:"25–40 min",notes:"Fraxinus (ash) tree lined path through the estate."},
+  "Spiro Trail":{dist:"~2.2 km",diff:"Easy",time:"45 min",notes:"Scenic valley trail with panoramic Bekaa views."},
+  "Litani Trail":{dist:"~4.5 km",diff:"Moderate",time:"1.5–2 hr",notes:"Follows the banks of Lebanon's longest river."},
+  "Haouch Ammiq Trail":{dist:"~3.0 km",diff:"Moderate",time:"1 hr",notes:"Through the historic Haouch Ammiq farmlands."},
+  "The Open Field Trail":{dist:"~2.5 km",diff:"Easy",time:"45 min",notes:"Open meadows with sweeping mountain views."},
+  "Vineyards Trail":{dist:"~1.2 km",diff:"Easy",time:"30 min",notes:"Short scenic walk through traditional wine grape vineyards."},
+  "Deir Tahnish Trail":{dist:"~2.0 km",diff:"Easy",time:"40 min",notes:"Village trail connecting to the historic Deir Tahnish area."},
+  "Mountain Trail":{dist:"~5.0 km",diff:"Hard",time:"2–3 hr",notes:"Challenging mountain terrain. Proper footwear required."},
+  "Haouch Ammiq Trail North":{dist:"~4.1 km",diff:"Moderate",time:"1.5 hr",notes:"Northern circuit of the estate past wetland habitats."},
+};
+
+const WMO = {0:"Clear sky",1:"Mainly clear",2:"Partly cloudy",3:"Overcast",45:"Foggy",48:"Icy fog",51:"Light drizzle",53:"Drizzle",55:"Heavy drizzle",61:"Light rain",63:"Rain",65:"Heavy rain",71:"Light snow",73:"Snow",75:"Heavy snow",80:"Light showers",81:"Showers",82:"Heavy showers",95:"Thunderstorm",96:"Thunderstorm + hail",99:"Severe thunderstorm"};
+const WMO_ICO = {0:"☀️",1:"🌤️",2:"⛅",3:"☁️",45:"🌫️",48:"🌫️",51:"🌦️",53:"🌧️",55:"🌧️",61:"🌦️",63:"🌧️",65:"⛈️",71:"🌨️",73:"❄️",75:"❄️",80:"🌦️",81:"🌧️",82:"⛈️",95:"⛈️",96:"⛈️",99:"⛈️"};
+const DAYS = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
+
+let map, userMarker, accCircle, watchId;
+let isTracking = false;
+let userPos = null;
+let trailLayers = {};
+let weatherLoaded = false;
+
+/* ---- INIT ---- */
+function init() {
+  map = L.map('leaflet-map', {
+    center:[33.715,35.785], zoom:13,
+    zoomControl:false, attributionControl:true
+  });
+
+  const sat = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{attribution:'© Esri',maxZoom:19});
+  const osm = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'© OpenStreetMap',maxZoom:19});
+  sat.addTo(map);
+
+  // Layer switcher
+  L.control.layers({"🛰 Satellite":sat,"🗺 Street Map":osm},{},{position:'topright'}).addTo(map);
+
+  drawTrails();
+  drawPoints();
+  buildTrailList();
+  loadWeatherBadge();
+
+  // Hide loader
+  setTimeout(()=>{
+    const l=document.getElementById('loader');
+    l.style.transition='opacity 0.4s';l.style.opacity='0';
+    setTimeout(()=>l.style.display='none',400);
+  },800);
+}
+
+/* ---- TRAILS ---- */
+function drawTrails() {
+  DATA.trails.forEach(t => {
+    const lls = t.coords.map(c=>[c[0],c[1]]);
+    const line = L.polyline(lls,{color:t.color,weight:5,opacity:0.85,lineCap:'round',lineJoin:'round'});
+    line.on('click',()=>showTrailDetail(t));
+    line.bindTooltip(`<b>${t.name}</b>`,{direction:'top',sticky:true});
+    line.on('mouseover',function(){this.setStyle({weight:7,opacity:1})});
+    line.on('mouseout',function(){this.setStyle({weight:5,opacity:0.85})});
+    line.addTo(map);
+    trailLayers[t.name]=line;
+  });
+}
+
+function drawPoints() {
+  const cols={entrance:'#1B4332',restaurant:'#D97706',landmark:'#7C3AED',poi:'#2563EB',nature:'#059669'};
+  DATA.points.forEach(p=>{
+    const c=cols[p.type]||'#555';
+    const ico=L.divIcon({
+      html:`<div style="background:${c};color:white;width:36px;height:36px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:18px;border:2px solid white;box-shadow:0 2px 8px rgba(0,0,0,0.3)">${p.icon}</div>`,
+      className:'',iconSize:[36,36],iconAnchor:[18,18],popupAnchor:[0,-20]
+    });
+    L.marker([p.lat,p.lng],{icon:ico}).bindPopup(
+      `<div class="pop-title">${p.icon} ${p.name}</div><div class="pop-desc">${p.desc}</div><div class="pop-coord">📍 ${p.lat.toFixed(4)}, ${p.lng.toFixed(4)}</div>`,
+      {maxWidth:220}
+    ).addTo(map);
+  });
+}
+
+function buildTrailList() {
+  const bDiv=document.getElementById('biking-list');
+  const hDiv=document.getElementById('hiking-list');
+  const pDiv=document.getElementById('poi-list');
+
+  DATA.trails.forEach(t=>{
+    const row=document.createElement('div');
+    row.className='trail-row';
+    row.innerHTML=`<div class="trail-swatch" style="background:${t.color}"></div><span class="trail-name">${t.name}</span><span class="trail-badge ${t.type==='biking'?'badge-bike':'badge-hike'}">${t.type==='biking'?'Bike':'Hike'}</span>`;
+    row.onclick=()=>{closeSheet('sheet-trails');focusTrail(t.name);};
+    (t.type==='biking'?bDiv:hDiv).appendChild(row);
+  });
+
+  DATA.points.forEach(p=>{
+    const row=document.createElement('div');
+    row.className='poi-row';
+    row.innerHTML=`<div class="poi-icon">${p.icon}</div><div><div class="poi-name">${p.name}</div><div class="poi-desc">${p.desc}</div></div>`;
+    pDiv.appendChild(row);
+  });
+}
+
+function focusTrail(name) {
+  const l=trailLayers[name];
+  if(!l) return;
+  map.fitBounds(l.getBounds(),{padding:[50,80]});
+  l.setStyle({weight:8,opacity:1});
+  setTimeout(()=>l.setStyle({weight:5,opacity:0.85}),2500);
+  showTrailDetail(DATA.trails.find(t=>t.name===name));
+}
+
+function showTrailDetail(trail) {
+  const info=TRAIL_INFO[trail.name]||{dist:'Unknown',diff:'Unknown',time:'Unknown',notes:''};
+  document.getElementById('detail-title').textContent=trail.name;
+  document.getElementById('detail-content').innerHTML=`
+    <div style="text-align:center;padding:4px 0 10px">
+      <span style="font-size:40px">${trail.type==='biking'?'🚴':'🥾'}</span>
+      <div style="display:inline-block;margin-left:8px;vertical-align:middle;background:${trail.type==='biking'?'#DBEAFE':'#D1FAE5'};color:${trail.type==='biking'?'#1E40AF':'#065F46'};padding:4px 12px;border-radius:16px;font-size:12px;font-weight:700">${trail.type==='biking'?'BIKING TRAIL':'HIKING TRAIL'}</div>
+    </div>
+    <div class="stat-grid">
+      <div class="stat-card"><div class="stat-val">${info.dist}</div><div class="stat-lbl">Distance</div></div>
+      <div class="stat-card"><div class="stat-val">${info.time}</div><div class="stat-lbl">Duration</div></div>
+    </div>
+    <div class="diff-bar">⚡ Difficulty: ${info.diff}</div>
+    <div class="trail-notes">${info.notes}</div>
+    <div class="emergency-tip">💡 Always carry water and notify someone of your plans.<br>🆘 Emergency: <strong>+961 71 123 456</strong></div>
+  `;
+  openSheet('trail-detail');
+}
+
+/* ---- GPS TRACKING ---- */
+function toggleTracking() {
+  if(isTracking) stopTracking(); else startTracking();
+}
+function startTracking() {
+  if(!navigator.geolocation){alert('GPS not available on this device');return;}
+  isTracking=true;
+  document.getElementById('btn-locate').classList.add('tracking');
+  document.getElementById('btn-locate').textContent='🔵';
+  setGPS('searching','Acquiring GPS…');
+  watchId=navigator.geolocation.watchPosition(onGPS,onGPSErr,{enableHighAccuracy:true,maximumAge:5000,timeout:15000});
+}
+function stopTracking() {
+  isTracking=false;
+  if(watchId!=null){navigator.geolocation.clearWatch(watchId);watchId=null;}
+  document.getElementById('btn-locate').classList.remove('tracking');
+  document.getElementById('btn-locate').textContent='📍';
+  setGPS('','Tracking stopped');
+  document.getElementById('coord-txt').textContent='';
+}
+function onGPS(pos) {
+  const {latitude:lat,longitude:lng,accuracy:acc}=pos.coords;
+  userPos={lat,lng,acc};
+  setGPS('ok','GPS Active');
+  document.getElementById('coord-txt').textContent=`${lat.toFixed(4)}, ${lng.toFixed(4)}`;
+  if(!userMarker) {
+    const ico=L.divIcon({html:'<div style="width:14px;height:14px;background:#2563EB;border:3px solid white;border-radius:50%;box-shadow:0 2px 8px rgba(37,99,235,0.5)"></div>',className:'',iconSize:[14,14],iconAnchor:[7,7]});
+    userMarker=L.marker([lat,lng],{icon:ico,zIndexOffset:1000}).addTo(map);
+    accCircle=L.circle([lat,lng],{radius:acc,color:'#2563EB',fillColor:'#2563EB',fillOpacity:0.1,weight:1}).addTo(map);
+    map.setView([lat,lng],15);
+  } else {
+    userMarker.setLatLng([lat,lng]);
+    accCircle.setLatLng([lat,lng]).setRadius(acc);
+  }
+}
+function onGPSErr(e) {
+  setGPS('','GPS Error: '+e.message);
+  isTracking=false;
+  document.getElementById('btn-locate').classList.remove('tracking');
+  document.getElementById('btn-locate').textContent='📍';
+}
+function setGPS(state,txt) {
+  const d=document.getElementById('gps-dot');
+  d.className='gps-dot'+(state?' '+state:'');
+  document.getElementById('gps-txt').textContent=txt;
+}
+
+/* ---- SHARE LOCATION ---- */
+function shareLocation() {
+  const s=document.getElementById('share-status');
+  s.textContent='Getting location…';
+  const doShare=(lat,lng)=>{
+    const link=`https://maps.google.com/?q=${lat},${lng}`;
+    const msg=`🆘 EMERGENCY - Wild Ammiq Trail\nLocation: ${lat.toFixed(6)}, ${lng.toFixed(6)}\nGoogle Maps: ${link}\nTime: ${new Date().toLocaleString()}`;
+    const wa=`https://wa.me/96171123456?text=${encodeURIComponent(msg)}`;
+    s.innerHTML=`✅ Ready! <a href="${wa}" target="_blank" style="color:#059669;font-weight:700">Send via WhatsApp →</a>`;
+    navigator.clipboard&&navigator.clipboard.writeText(msg);
+  };
+  if(userPos) {doShare(userPos.lat,userPos.lng);return;}
+  navigator.geolocation.getCurrentPosition(
+    p=>doShare(p.coords.latitude,p.coords.longitude),
+    ()=>{s.textContent='❌ Enable GPS first, then try again.';s.style.color='#DC2626';},
+    {enableHighAccuracy:true,timeout:10000}
+  );
+}
+
+/* ---- SHEETS ---- */
+function openSheet(name) {
+  closeAllSheets();
+  const id='sheet-'+name;
+  const el=document.getElementById(id);
+  if(!el) return;
+  el.classList.add('open');
+  if(name==='weather'&&!weatherLoaded) loadWeather();
+  if(name==='qr') generateQR();
+}
+function closeSheet(id) {
+  document.getElementById(id).classList.remove('open');
+}
+function closeAllSheets() {
+  document.querySelectorAll('.sheet-overlay.open').forEach(s=>s.classList.remove('open'));
+}
+function closeSheetOnBg(e,id) {
+  if(e.target.id===id) closeSheet(id);
+}
+
+/* ---- WEATHER ---- */
+async function loadWeatherBadge() {
+  try {
+    const r=await fetch(`https://api.open-meteo.com/v1/forecast?latitude=33.715&longitude=35.785&current=temperature_2m,weather_code&timezone=Asia%2FBeirut`);
+    const d=await r.json();
+    const ico=WMO_ICO[d.current.weather_code]||'🌡️';
+    document.getElementById('weather-pill').textContent=`${ico} ${Math.round(d.current.temperature_2m)}°C`;
+  }catch(e){}
+}
+
+async function loadWeather() {
+  const el=document.getElementById('weather-content');
+  try {
+    const r=await fetch(`https://api.open-meteo.com/v1/forecast?latitude=33.715&longitude=35.785&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m,wind_direction_10m,uv_index&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,sunrise,sunset&wind_speed_unit=kmh&timezone=Asia%2FBeirut&forecast_days=5`);
+    const d=await r.json();
+    const c=d.current;
+    const code=c.weather_code;
+    const ico=WMO_ICO[code]||'🌡️';
+    const desc=WMO[code]||'';
+    const uv=c.uv_index||0;
+    const uvColor=uv<=2?'#059669':uv<=5?'#D97706':uv<=7?'#EA580C':'#DC2626';
+    const uvLbl=uv<=2?'Low':uv<=5?'Moderate':uv<=7?'High':'Very High';
+
+    const wdir=c.wind_direction_10m;
+    const dirs=['N','NE','E','SE','S','SW','W','NW'];
+    const windDir=dirs[Math.round(wdir/45)%8];
+
+    // Trail advice
+    let advice,advClr;
+    if(code>=95){advice='🚫 Severe storm — do not hike today';advClr='#DC2626';}
+    else if(code>=61||c.precipitation>5){advice='⚠️ Wet trails — use extra caution';advClr='#D97706';}
+    else if(c.wind_speed_10m>50){advice='⚠️ Strong winds — caution on open trails';advClr='#D97706';}
+    else if(code<=2){advice='✅ Excellent conditions for trails!';advClr='#059669';}
+    else{advice='✅ Good conditions — enjoy the trails';advClr='#059669';}
+
+    const sr=new Date(d.daily.sunrise[0]).toLocaleTimeString('en-US',{hour:'2-digit',minute:'2-digit'});
+    const ss=new Date(d.daily.sunset[0]).toLocaleTimeString('en-US',{hour:'2-digit',minute:'2-digit'});
+
+    let fcHtml='';
+    for(let i=0;i<5;i++){
+      const dt=new Date(d.daily.time[i]);
+      const dn=i===0?'Today':i===1?'Tom.':DAYS[dt.getDay()];
+      const fi=WMO_ICO[d.daily.weather_code[i]]||'🌡️';
+      const rain=d.daily.precipitation_sum[i];
+      fcHtml+=`<div class="fc-day">
+        <div class="fc-name">${dn}</div>
+        <div class="fc-icon">${fi}</div>
+        <div class="fc-max">${Math.round(d.daily.temperature_2m_max[i])}°</div>
+        <div class="fc-min">${Math.round(d.daily.temperature_2m_min[i])}°</div>
+        ${rain>0?`<div class="fc-rain">💧${rain.toFixed(1)}mm</div>`:''}
+      </div>`;
+    }
+
+    el.innerHTML=`
+      <div class="weather-banner" style="background:${advClr}18;border:1px solid ${advClr}40">
+        <span style="font-size:14px;font-weight:600;color:${advClr}">${advice}</span>
+      </div>
+      <div class="current-weather">
+        <div class="wx-icon">${ico}</div>
+        <div>
+          <div class="wx-temp">${Math.round(c.temperature_2m)}°C</div>
+          <div class="wx-desc">${desc}</div>
+          <div class="wx-feels">Feels like ${Math.round(c.apparent_temperature)}°C</div>
+        </div>
+      </div>
+      <div class="wx-grid">
+        <div class="wx-card"><div class="wx-card-icon">💧</div><div class="wx-card-val" style="color:#0C4A6E">${c.relative_humidity_2m}%</div><div class="wx-card-lbl">Humidity</div></div>
+        <div class="wx-card"><div class="wx-card-icon">💨</div><div class="wx-card-val" style="color:#C2410C">${Math.round(c.wind_speed_10m)} km/h</div><div class="wx-card-lbl">${windDir} Wind</div></div>
+        <div class="wx-card"><div class="wx-card-icon">☀️</div><div class="wx-card-val" style="color:${uvColor}">${uv.toFixed(1)}</div><div class="wx-card-lbl">UV ${uvLbl}</div></div>
+      </div>
+      <div class="sun-row">
+        <div class="sun-card" style="background:#FFFBEB"><div class="sun-card-icon">🌅</div><div class="sun-card-val" style="color:#92400E">${sr}</div><div class="sun-card-lbl">Sunrise</div></div>
+        <div class="sun-card" style="background:#FFF1F2"><div class="sun-card-icon">🌇</div><div class="sun-card-val" style="color:#9F1239">${ss}</div><div class="sun-card-lbl">Sunset</div></div>
+        <div class="sun-card" style="background:#EFF6FF"><div class="sun-card-icon">🌧️</div><div class="sun-card-val" style="color:#1D4ED8">${c.precipitation} mm</div><div class="sun-card-lbl">Rain now</div></div>
+      </div>
+      <div class="forecast-label">5-Day Forecast</div>
+      <div class="forecast-row">${fcHtml}</div>
+    `;
+    weatherLoaded=true;
+    document.getElementById('weather-pill').textContent=`${ico} ${Math.round(c.temperature_2m)}°C`;
+  }catch(e){
+    el.innerHTML='<div style="text-align:center;padding:24px;color:#DC2626"><div style="font-size:32px;margin-bottom:8px">⚠️</div><div style="font-size:14px">Could not load weather.<br>Check your connection.</div></div>';
+  }
+}
+
+/* ---- QR ---- */
+function generateQR() {
+  const url=window.location.href;
+  document.getElementById('qr-url').textContent=url;
+  if(typeof QRCode!=='undefined') {
+    QRCode.toCanvas(document.getElementById('qr-canvas'),url,{
+      width:180,margin:1,color:{dark:'#1B4332',light:'#FFFFFF'}
+    },()=>{});
+  }
+}
+function copyLink() {
+  navigator.clipboard.writeText(window.location.href).then(()=>alert('Link copied!')).catch(()=>alert(window.location.href));
+}
+
+/* ---- MISC ---- */
+function resetView() {
+  map.setView([33.715,35.785],13);
+}
+
+window.addEventListener('load',init);
+
+// Close sheets on back button (Android)
+window.addEventListener('popstate',closeAllSheets);
+</script>
+</body>
+</html>
